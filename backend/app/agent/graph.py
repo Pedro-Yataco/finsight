@@ -11,7 +11,9 @@ def _route(state: AgentState) -> Literal["fetcher", "responder"]:
 
 
 def _post_fetch_route(state: AgentState) -> Literal["analyzer", "responder"]:
-    return "responder" if state.get("ticker_not_found") else "analyzer"
+    if state.get("ticker_not_found") or state.get("unsupported_asset"):
+        return "responder"
+    return "analyzer"
 
 
 def create_graph(tools: list[BaseTool]):

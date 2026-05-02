@@ -6,7 +6,7 @@ from langchain_core.messages import AIMessage, SystemMessage
 from langchain_core.tools import BaseTool
 from .state import AgentState
 from .llm import get_llm
-from .prompts import ROUTER_SYSTEM_PROMPT, RESPONDER_SYSTEM_PROMPT, SYNTHESIZER_PROMPT, INVALID_TICKER_PROMPT
+from .prompts import ROUTER_SYSTEM_PROMPT, RESPONDER_SYSTEM_PROMPT, SYNTHESIZER_PROMPT, INVALID_TICKER_PROMPT, UNSUPPORTED_ASSET_PROMPT
 
 logger = logging.getLogger(__name__)
 
@@ -94,9 +94,15 @@ async def fetcher_node(state: AgentState, tools: list[BaseTool]) -> dict:
                 logger.error("[fetcher] %s → error: %s", tool_name, e)
                 raw_data[key] = {"error": str(e)}
 
-        if key == "company" and "No data found" in raw_data.get("company", {}).get("error", ""):
-            logger.warning("[fetcher] ticker '%s' not found — aborting fetch", ticker)
-            return {"raw_data": raw_data, "ticker_not_found": True}
+        if key == "company":
+            company = raw_data.get("company", {})
+            if "No data found" in company.get("error", ""):
+                logger.warning("[fetcher] ticker '%s' not found — aborting fetch", ticker)
+                return {"raw_data": raw_data, "ticker_not_found": True}
+            quote_type = company.get("quote_type", "EQUITY")
+            if quote_type not in ("EQUITY", ""):
+                logger.warning("[fetcher] ticker '%s' is %s, not EQUITY — aborting fetch", ticker, quote_type)
+                return {"raw_data": raw_data, "unsupported_asset": True}
 
     return {"raw_data": raw_data}
 
@@ -210,6 +216,11 @@ async def responder_node(state: AgentState) -> dict:
     if state.get("ticker_not_found"):
         ticker = state.get("ticker") or "desconocido"
         prompt = INVALID_TICKER_PROMPT.format(ticker=ticker)
+    elif state.get("unsupported_asset"):
+        ticker = state.get("ticker") or "desconocido"
+        company = (state.get("raw_data") or {}).get("company", {})
+        quote_type = company.get("quote_type", "desconocido")
+        prompt = UNSUPPORTED_ASSET_PROMPT.format(ticker=ticker, quote_type=quote_type)
     else:
         prompt = RESPONDER_SYSTEM_PROMPT
     response = await llm.ainvoke(

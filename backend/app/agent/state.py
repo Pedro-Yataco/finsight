@@ -10,3 +10,4 @@ class AgentState(TypedDict):
     derived_metrics: dict | None
     analysis_complete: bool
     ticker_not_found: bool
+    unsupported_asset: bool
