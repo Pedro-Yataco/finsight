@@ -1,5 +1,7 @@
+import asyncio
 import json
 import logging
+import time
 from typing import Optional
 from pydantic import BaseModel
 from langchain_core.messages import AIMessage, SystemMessage
@@ -62,11 +64,12 @@ def _cagr(start, end, years) -> float | None:
 
 
 async def router_node(state: AgentState) -> dict:
+    t0 = time.perf_counter()
     llm = get_llm()
     structured_llm = llm.with_structured_output(RouterOutput)
     messages = [SystemMessage(content=ROUTER_SYSTEM_PROMPT)] + list(state["messages"])
     result: RouterOutput = await structured_llm.ainvoke(messages)
-    logger.info("[router] ticker=%s intent=%s", result.ticker, result.intent)
+    logger.info("[router] ticker=%s intent=%s (%.2fs)", result.ticker, result.intent, time.perf_counter() - t0)
     return {"ticker": result.ticker, "company_name": result.company_name}
 
 
@@ -75,6 +78,7 @@ async def fetcher_node(state: AgentState, tools: list[BaseTool]) -> dict:
     if not ticker:
         return {"raw_data": {}}
 
+    t0_total = time.perf_counter()
     tool_map = {tool.name: tool for tool in tools}
     raw_data: dict = {}
 
@@ -85,14 +89,27 @@ async def fetcher_node(state: AgentState, tools: list[BaseTool]) -> dict:
         ("get_price_history", "price_history"),
     ]:
         if tool_name in tool_map:
-            try:
-                logger.info("[fetcher] calling %s(%s)", tool_name, ticker)
-                data = await tool_map[tool_name].ainvoke({"ticker": ticker})
-                raw_data[key] = _parse_tool_output(data)
-                logger.info("[fetcher] %s → ok (keys: %s)", tool_name, list(raw_data[key].keys()))
-            except Exception as e:
-                logger.error("[fetcher] %s → error: %s", tool_name, e)
-                raw_data[key] = {"error": str(e)}
+            t0 = time.perf_counter()
+            for attempt in range(3):
+                try:
+                    logger.info("[fetcher] %s(%s) attempt %d", tool_name, ticker, attempt + 1)
+                    data = await asyncio.wait_for(
+                        tool_map[tool_name].ainvoke({"ticker": ticker}),
+                        timeout=20.0,
+                    )
+                    raw_data[key] = _parse_tool_output(data)
+                    logger.info("[fetcher] %s → ok (%.2fs)", tool_name, time.perf_counter() - t0)
+                    break
+                except asyncio.TimeoutError:
+                    logger.warning("[fetcher] %s timeout on attempt %d", tool_name, attempt + 1)
+                    if attempt == 2:
+                        raw_data[key] = {"error": "timeout"}
+                except Exception as e:
+                    logger.error("[fetcher] %s → error on attempt %d: %s", tool_name, attempt + 1, e)
+                    if attempt == 2:
+                        raw_data[key] = {"error": str(e)}
+                if attempt < 2:
+                    await asyncio.sleep(1)
 
         if key == "company":
             company = raw_data.get("company", {})
@@ -104,6 +121,7 @@ async def fetcher_node(state: AgentState, tools: list[BaseTool]) -> dict:
                 logger.warning("[fetcher] ticker '%s' is %s, not EQUITY — aborting fetch", ticker, quote_type)
                 return {"raw_data": raw_data, "unsupported_asset": True}
 
+    logger.info("[fetcher] ticker=%s total fetch (%.2fs)", ticker, time.perf_counter() - t0_total)
     return {"raw_data": raw_data}
 
 
@@ -198,6 +216,7 @@ async def synthesizer_node(state: AgentState) -> dict:
         if len(desc) > 400:
             raw = {**raw, "company": {**company, "description": desc[:400] + "..."}}
 
+    t0 = time.perf_counter()
     logger.info("[synthesizer] generating report for %s (%s)", company_name, ticker)
     prompt = SYNTHESIZER_PROMPT.format(
         company_name=company_name,
@@ -207,6 +226,7 @@ async def synthesizer_node(state: AgentState) -> dict:
     )
 
     response = await llm.ainvoke([SystemMessage(content=prompt)])
+    logger.info("[synthesizer] report ready for %s (%.2fs)", ticker, time.perf_counter() - t0)
     updated_messages = list(state["messages"]) + [AIMessage(content=response.content)]
     return {"messages": updated_messages, "analysis_complete": True}
 
