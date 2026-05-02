@@ -6,7 +6,7 @@ from langchain_core.messages import AIMessage, SystemMessage
 from langchain_core.tools import BaseTool
 from .state import AgentState
 from .llm import get_llm
-from .prompts import ROUTER_SYSTEM_PROMPT, RESPONDER_SYSTEM_PROMPT, SYNTHESIZER_PROMPT
+from .prompts import ROUTER_SYSTEM_PROMPT, RESPONDER_SYSTEM_PROMPT, SYNTHESIZER_PROMPT, INVALID_TICKER_PROMPT
 
 logger = logging.getLogger(__name__)
 
@@ -93,6 +93,10 @@ async def fetcher_node(state: AgentState, tools: list[BaseTool]) -> dict:
             except Exception as e:
                 logger.error("[fetcher] %s → error: %s", tool_name, e)
                 raw_data[key] = {"error": str(e)}
+
+        if key == "company" and "No data found" in raw_data.get("company", {}).get("error", ""):
+            logger.warning("[fetcher] ticker '%s' not found — aborting fetch", ticker)
+            return {"raw_data": raw_data, "ticker_not_found": True}
 
     return {"raw_data": raw_data}
 
@@ -202,10 +206,14 @@ async def synthesizer_node(state: AgentState) -> dict:
 
 
 async def responder_node(state: AgentState) -> dict:
-    """Handles non-finance queries — politely redirects the user."""
     llm = get_llm()
+    if state.get("ticker_not_found"):
+        ticker = state.get("ticker") or "desconocido"
+        prompt = INVALID_TICKER_PROMPT.format(ticker=ticker)
+    else:
+        prompt = RESPONDER_SYSTEM_PROMPT
     response = await llm.ainvoke(
-        [SystemMessage(content=RESPONDER_SYSTEM_PROMPT)] + list(state["messages"])
+        [SystemMessage(content=prompt)] + list(state["messages"])
     )
     updated_messages = list(state["messages"]) + [AIMessage(content=response.content)]
     return {"messages": updated_messages, "analysis_complete": True}

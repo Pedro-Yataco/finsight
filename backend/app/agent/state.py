@@ -9,3 +9,4 @@ class AgentState(TypedDict):
     raw_data: dict | None
     derived_metrics: dict | None
     analysis_complete: bool
+    ticker_not_found: bool
