@@ -9,6 +9,7 @@ def get_company_info(ticker: str) -> dict:
             return {"error": f"No data found for ticker '{ticker}'"}
         return {
             "name": info.get("longName") or info.get("shortName", ""),
+            "quote_type": info.get("quoteType", ""),
             "sector": info.get("sector", ""),
             "industry": info.get("industry", ""),
             "description": info.get("longBusinessSummary", ""),

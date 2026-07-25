@@ -10,6 +10,12 @@ def _route(state: AgentState) -> Literal["fetcher", "responder"]:
     return "fetcher" if state.get("ticker") else "responder"
 
 
+def _post_fetch_route(state: AgentState) -> Literal["analyzer", "responder"]:
+    if state.get("ticker_not_found") or state.get("unsupported_asset"):
+        return "responder"
+    return "analyzer"
+
+
 def create_graph(tools: list[BaseTool]):
     graph = StateGraph(AgentState)
 
@@ -24,7 +30,10 @@ def create_graph(tools: list[BaseTool]):
         "fetcher": "fetcher",
         "responder": "responder",
     })
-    graph.add_edge("fetcher", "analyzer")
+    graph.add_conditional_edges("fetcher", _post_fetch_route, {
+        "analyzer": "analyzer",
+        "responder": "responder",
+    })
     graph.add_edge("analyzer", "synthesizer")
     graph.add_edge("synthesizer", END)
     graph.add_edge("responder", END)

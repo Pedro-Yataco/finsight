@@ -1,6 +1,13 @@
 from dotenv import load_dotenv
 load_dotenv()  # loads .env into os.environ before any LLM init
 
+import logging
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(levelname)-8s %(name)s — %(message)s",
+    force=True,
+)
+
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
